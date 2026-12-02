@@ -1,0 +1,26 @@
+name: flutter_app2
+description: "A new Flutter project."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - images/lake.jpg
+    - images/carchi1.jpg
+    - images/carchi2.jpg
+    - images/carchi3.jpg
+    - images/carchi4.jpg
+    - images/carchi5.jpg
