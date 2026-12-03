@@ -1,0 +1,26 @@
+name: rick_and_morty_api
+description: "Aplicación Flutter para explorar personajes de Rick and Morty."
+
+publish_to: 'none'
+
+version: 1.1.0+2
+
+environment:
+  sdk: ^3.5.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  material_ui: ^1.1.0
+  http: ^1.2.2
+  cupertino_icons: ^2.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
