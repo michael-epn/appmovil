@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
@@ -32,10 +33,23 @@ class _GamePageState extends State<GamePage>
   final game = GravityGame();
   late final Ticker ticker;
   StreamSubscription<AccelerometerEvent>? subscription;
+  StreamSubscription<UserAccelerometerEvent>? userAccelerometerSubscription;
   Offset tilt = Offset.zero;
+  Offset latestRawTilt = Offset.zero;
+  Offset baseTilt = Offset.zero;
   double tiltZ = 0;
   Duration? last;
-  bool manual = false, sensorError = false, foreground = true;
+  DateTime? nextRepulsorAt;
+  bool hasAccelerometerSample = false, calibrationPending = false;
+  bool manual = false,
+      sensorError = false,
+      shakeSensorError = false,
+      foreground = true;
+  int get repulsorSecondsRemaining {
+    final remaining = nextRepulsorAt?.difference(DateTime.now()).inSeconds ?? 0;
+    return remaining > 0 ? remaining : 0;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -48,8 +62,14 @@ class _GamePageState extends State<GamePage>
     subscription =
         accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
             .listen((e) {
+      latestRawTilt = Offset(-e.x, e.y);
+      hasAccelerometerSample = true;
+      if (calibrationPending) {
+        baseTilt = latestRawTilt;
+        calibrationPending = false;
+      }
       if (!manual) {
-        tilt = Offset(-e.x, e.y);
+        tilt = latestRawTilt - baseTilt;
         tiltZ = e.z;
       }
     }, onError: (Object e) {
@@ -62,6 +82,39 @@ class _GamePageState extends State<GamePage>
         });
       }
     });
+    userAccelerometerSubscription = userAccelerometerEventStream(
+            samplingPeriod: SensorInterval.gameInterval)
+        .listen((event) {
+      if (!foreground || !game.running) return;
+      final magnitude = sqrt(
+        event.x * event.x + event.y * event.y + event.z * event.z,
+      );
+      final now = DateTime.now();
+      if (magnitude > 18 &&
+          (nextRepulsorAt == null || !now.isBefore(nextRepulsorAt!))) {
+        game.activateRepulsor();
+        nextRepulsorAt = now.add(const Duration(seconds: 8));
+        HapticFeedback.mediumImpact();
+        if (mounted) setState(() {});
+      }
+    }, onError: (Object e) {
+      if (mounted) setState(() => shakeSensorError = true);
+    });
+  }
+
+  void _calibrateToCurrentTilt() {
+    if (hasAccelerometerSample) {
+      baseTilt = latestRawTilt;
+      calibrationPending = false;
+      if (!manual) tilt = Offset.zero;
+    } else {
+      calibrationPending = true;
+    }
+  }
+
+  void calibrate() {
+    _calibrateToCurrentTilt();
+    setState(() {});
   }
 
   void tick(Duration now) {
@@ -83,10 +136,14 @@ class _GamePageState extends State<GamePage>
     foreground = state == AppLifecycleState.resumed;
     if (!foreground) {
       subscription?.pause();
+      userAccelerometerSubscription?.pause();
       tilt = Offset.zero;
       tiltZ = 0;
     } else {
       if (subscription?.isPaused ?? false) subscription?.resume();
+      if (userAccelerometerSubscription?.isPaused ?? false) {
+        userAccelerometerSubscription?.resume();
+      }
       last = null;
     }
     if (mounted) setState(() {});
@@ -96,15 +153,15 @@ class _GamePageState extends State<GamePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     subscription?.cancel();
+    userAccelerometerSubscription?.cancel();
     ticker.dispose();
     super.dispose();
   }
 
   void start() {
-    setState(() {
-      if (game.lives == 0) game.reset(game.size);
-      game.running = true;
-    });
+    if (game.lives == 0) game.reset(game.size);
+    _calibrateToCurrentTilt();
+    setState(() => game.running = true);
   }
 
   Widget direction(IconData icon, Offset value) => Listener(
@@ -143,7 +200,28 @@ class _GamePageState extends State<GamePage>
                   manual = v;
                   tilt = Offset.zero;
                   tiltZ = 0;
+                  if (!manual && hasAccelerometerSample) {
+                    tilt = latestRawTilt - baseTilt;
+                  }
                 })),
+        Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                      onPressed: calibrate,
+                      icon: const Icon(Icons.my_location),
+                      label: const Text('Calibrar')),
+                  Expanded(
+                      child: Text(
+                          shakeSensorError
+                              ? 'Pulso Repulsor no disponible'
+                              : 'Pulso Repulsor: ${repulsorSecondsRemaining > 0 ? '$repulsorSecondsRemaining s' : 'listo'}',
+                          textAlign: TextAlign.end,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis))
+                ])),
         Expanded(
             child: Padding(
                 padding: const EdgeInsets.all(12),
@@ -211,7 +289,9 @@ class GamePainter extends CustomPainter {
     for (double y = 0; y < size.height; y += 32) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
-    for (final r in game.obstacles) {
+    for (var i = 0; i < game.obstacles.length; i++) {
+      if (!game.isObstacleActive(i)) continue;
+      final r = game.obstacles[i];
       canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(6)),
           Paint()..color = Colors.redAccent);
     }
