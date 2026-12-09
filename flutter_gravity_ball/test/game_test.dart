@@ -44,13 +44,19 @@ void main() {
       expect(g.step(Offset.zero, .25), 1);
     }
 
+    expect(g.level, 1);
+    expect(g.status, GameStatus.levelComplete);
+    expect(g.running, isFalse);
+    expect(g.score, greaterThan(50));
+
+    g.advanceToNextLevel();
+
     expect(g.level, 2);
     expect(g.levelGoal, 6);
     expect(g.levelTimeRemaining, 32);
     expect(g.targetRadius, 11);
     expect(g.obstacles, hasLength(5));
     expect(g.movingObstacleCount, 1);
-    expect(g.score, greaterThan(50));
 
     final movingIndex =
         g.obstacleVelocities.indexWhere((velocity) => velocity != Offset.zero);
@@ -63,9 +69,14 @@ void main() {
     final g = GravityGame()..reset(const Size(320, 500));
     g.start();
 
-    while (g.status == GameStatus.playing) {
-      g.target = g.ball;
-      g.step(Offset.zero, .01);
+    while (g.status != GameStatus.victory &&
+        g.status != GameStatus.gameOver) {
+      if (g.status == GameStatus.levelComplete) {
+        g.advanceToNextLevel();
+      } else {
+        g.target = g.ball;
+        g.step(Offset.zero, .01);
+      }
     }
 
     expect(g.level, GravityGame.maxLevel);
@@ -82,6 +93,18 @@ void main() {
     expect(g.status, GameStatus.gameOver);
     expect(g.running, isFalse);
     expect(g.lives, 3);
+  });
+
+  test('dificil reduce el tiempo y aumenta los objetivos y obstaculos', () {
+    final g = GravityGame()
+      ..reset(
+        const Size(320, 500),
+        difficulty: GameDifficulty.hard,
+      );
+
+    expect(g.levelGoal, 7);
+    expect(g.levelTimeRemaining, 22.5);
+    expect(g.obstacles, hasLength(4));
   });
 
   test('combo aumenta en recogidas rapidas y se reinicia al chocar', () {

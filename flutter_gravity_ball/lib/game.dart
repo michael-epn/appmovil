@@ -1,7 +1,9 @@
 import 'dart:math';
 import 'package:flutter/widgets.dart';
 
-enum GameStatus { ready, playing, victory, gameOver }
+enum GameStatus { ready, playing, levelComplete, victory, gameOver }
+
+enum GameDifficulty { normal, hard }
 
 class GravityGame {
   static const int maxLevel = 5;
@@ -42,25 +44,34 @@ class GravityGame {
   List<Offset> obstacleVelocities = [];
   List<double> obstacleDisabledUntil = [];
   int score = 0, lives = 3;
-  int level = 1, levelCollected = 0, combo = 1;
+  int level = 1, levelCollected = 0, totalCollected = 0, combo = 1;
   bool running = false;
   GameStatus status = GameStatus.ready;
+  GameDifficulty difficulty = GameDifficulty.normal;
   double elapsed = 0, levelTimeRemaining = 30;
   double? _lastTargetCollectionElapsed;
   double _targetRadius = 12;
 
-  int get levelGoal => _levels[level - 1].targetCount;
+  int get levelGoal {
+    final targetCount = _levels[level - 1].targetCount;
+    return difficulty == GameDifficulty.hard
+        ? (targetCount * 1.25).ceil()
+        : targetCount;
+  }
+
   double get radius => 14;
   double get targetRadius => _targetRadius;
   int get movingObstacleCount =>
       obstacleVelocities.where((velocity) => velocity != Offset.zero).length;
 
-  void reset(Size s) {
+  void reset(Size s, {GameDifficulty? difficulty}) {
     size = s;
+    if (difficulty != null) this.difficulty = difficulty;
     score = 0;
     lives = 3;
     level = 1;
     levelCollected = 0;
+    totalCollected = 0;
     combo = 1;
     _lastTargetCollectionElapsed = null;
     running = false;
@@ -72,21 +83,40 @@ class GravityGame {
   }
 
   void start() {
-    if (status == GameStatus.victory || status == GameStatus.gameOver) return;
+    if (status == GameStatus.levelComplete ||
+        status == GameStatus.victory ||
+        status == GameStatus.gameOver) {
+      return;
+    }
+    status = GameStatus.playing;
+    running = true;
+  }
+
+  void advanceToNextLevel() {
+    if (status != GameStatus.levelComplete || level >= maxLevel) return;
+    level++;
+    levelCollected = 0;
+    combo = 1;
+    _lastTargetCollectionElapsed = null;
+    _loadLevel();
     status = GameStatus.playing;
     running = true;
   }
 
   void _loadLevel() {
     final config = _levels[level - 1];
-    levelTimeRemaining = config.timeLimit;
+    final timeScale = difficulty == GameDifficulty.hard ? .75 : 1.0;
+    levelTimeRemaining = config.timeLimit * timeScale;
     _targetRadius = config.targetRadius;
 
     obstacles = [];
     obstacleVelocities = [];
     obstacleDisabledUntil = [];
 
-    for (var i = 0; i < config.staticObstacleCount; i++) {
+    final extraObstacle = difficulty == GameDifficulty.hard ? 1 : 0;
+    final staticObstacleCount = min(_staticObstacleLayout.length,
+        config.staticObstacleCount + extraObstacle);
+    for (var i = 0; i < staticObstacleCount; i++) {
       final layout = _staticObstacleLayout[i];
       obstacles.add(Rect.fromLTRB(
         layout.left * size.width,
@@ -106,9 +136,11 @@ class GravityGame {
         layout.height * size.height,
       );
       obstacles.add(rect);
-      final speed = layout.horizontal
-          ? size.width * (.25 + .04 * (level - 1))
-          : size.height * (.20 + .03 * (level - 1));
+      final difficultySpeed = difficulty == GameDifficulty.hard ? 1.35 : 1.0;
+      final speed = (layout.horizontal
+              ? size.width * (.25 + .04 * (level - 1))
+              : size.height * (.20 + .03 * (level - 1))) *
+          difficultySpeed;
       obstacleVelocities.add(
         layout.horizontal ? Offset(speed, 0) : Offset(0, speed),
       );
@@ -197,11 +229,8 @@ class GravityGame {
       return;
     }
 
-    level++;
-    levelCollected = 0;
-    combo = 1;
-    _lastTargetCollectionElapsed = null;
-    _loadLevel();
+    status = GameStatus.levelComplete;
+    running = false;
   }
 
   /// Devuelve 1 al recoger un objetivo, -1 al chocar, 0 en otro caso.
@@ -261,6 +290,7 @@ class GravityGame {
       }
       score += 10 * combo;
       levelCollected++;
+      totalCollected++;
       _lastTargetCollectionElapsed = elapsed;
       if (levelCollected >= levelGoal) {
         _advanceLevel();

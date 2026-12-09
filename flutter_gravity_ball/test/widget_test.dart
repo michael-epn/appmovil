@@ -15,24 +15,28 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const GravityApp());
 
-    expect(find.text('Gravity Ball · Flutter'), findsOneWidget);
-    expect(find.text('Gravity Ball'), findsOneWidget);
-    expect(find.text('Jugar / continuar'), findsOneWidget);
-    expect(find.textContaining('Z: 0.0 m/s²'), findsOneWidget);
+    expect(find.text('GRAVITY'), findsOneWidget);
+    expect(find.text('BALL'), findsOneWidget);
+    expect(find.text('NORMAL'), findsOneWidget);
+    expect(find.text('DIFÍCIL'), findsOneWidget);
+    expect(find.text('RÉCORD MÁXIMO'), findsOneWidget);
+    expect(find.text('JUGAR'), findsOneWidget);
   });
 
-  testWidgets('keeps the active game when the app loses focus',
+  testWidgets('starts, pauses, and resumes the game',
       (WidgetTester tester) async {
     await tester.pumpWidget(const GravityApp());
-    await tester.tap(find.text('Jugar / continuar'));
+    await tester.tap(find.text('JUGAR'));
     await tester.pump();
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(find.text('PUNTOS'), findsOneWidget);
+    await tester.tap(find.byTooltip('Pausar'));
     await tester.pump();
-    expect(find.text('Jugar / continuar'), findsNothing);
+    expect(find.text('PAUSA'), findsOneWidget);
+    expect(find.text('REANUDAR'), findsOneWidget);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.tap(find.text('REANUDAR'));
     await tester.pump();
-    expect(find.text('Jugar / continuar'), findsNothing);
+    expect(find.text('PAUSA'), findsNothing);
   });
 }
