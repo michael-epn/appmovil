@@ -69,8 +69,7 @@ void main() {
     final g = GravityGame()..reset(const Size(320, 500));
     g.start();
 
-    while (g.status != GameStatus.victory &&
-        g.status != GameStatus.gameOver) {
+    while (g.status != GameStatus.victory && g.status != GameStatus.gameOver) {
       if (g.status == GameStatus.levelComplete) {
         g.advanceToNextLevel();
       } else {
@@ -105,6 +104,20 @@ void main() {
     expect(g.levelGoal, 7);
     expect(g.levelTimeRemaining, 22.5);
     expect(g.obstacles, hasLength(4));
+  });
+
+  test('redimensionar conserva el progreso de la partida', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+    g.step(Offset.zero, .5);
+
+    final remainingTime = g.levelTimeRemaining;
+    g.resize(const Size(400, 600));
+
+    expect(g.running, isTrue);
+    expect(g.status, GameStatus.playing);
+    expect(g.levelTimeRemaining, remainingTime);
+    expect(g.size, const Size(400, 600));
   });
 
   test('combo aumenta en recogidas rapidas y se reinicia al chocar', () {

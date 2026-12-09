@@ -82,6 +82,14 @@ class GravityGame {
     _loadLevel();
   }
 
+  void resize(Size s) {
+    if (s == size) return;
+    final remainingTime = levelTimeRemaining;
+    size = s;
+    _loadLevel();
+    levelTimeRemaining = remainingTime;
+  }
+
   void start() {
     if (status == GameStatus.levelComplete ||
         status == GameStatus.victory ||

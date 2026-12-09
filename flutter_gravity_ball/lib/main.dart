@@ -68,7 +68,6 @@ class _GamePageState extends State<GamePage>
 
   GameDifficulty _selectedDifficulty = GameDifficulty.normal;
   bool _showHome = true;
-  bool _awaitingStart = false;
   bool _paused = false;
   bool hasAccelerometerSample = false, calibrationPending = false;
   bool manual = false,
@@ -162,6 +161,7 @@ class _GamePageState extends State<GamePage>
 
     final wasRunning = game.running;
     if (wasRunning) {
+      final previousStatus = game.status;
       final previousBall = game.ball;
       final previousTarget = game.target;
       final event = game.step(tilt, dt);
@@ -176,6 +176,7 @@ class _GamePageState extends State<GamePage>
       _rememberBallPosition();
       _advanceParticles(dt);
       _highScore = max(_highScore, game.score);
+      if (game.status != previousStatus && mounted) setState(() {});
     } else if (_particles.isNotEmpty) {
       _advanceParticles(dt);
     }
@@ -202,6 +203,9 @@ class _GamePageState extends State<GamePage>
         color: color,
         lifetime: .35 + _random.nextDouble() * .3,
       ));
+    }
+    if (_particles.length > 64) {
+      _particles.removeRange(0, _particles.length - 64);
     }
   }
 
@@ -251,7 +255,7 @@ class _GamePageState extends State<GamePage>
     _trail.clear();
     _particles.clear();
     _paused = false;
-    _awaitingStart = true;
+    game.start();
     setState(() => _showHome = false);
   }
 
@@ -270,6 +274,7 @@ class _GamePageState extends State<GamePage>
     game.running = false;
     _paused = true;
     setState(() {});
+    _frameRevision.value++;
   }
 
   void _resumeGame() {
@@ -282,7 +287,6 @@ class _GamePageState extends State<GamePage>
   void _goHome() {
     game.running = false;
     _paused = false;
-    _awaitingStart = false;
     setState(() => _showHome = true);
   }
 
@@ -290,6 +294,7 @@ class _GamePageState extends State<GamePage>
     game.advanceToNextLevel();
     _trail.clear();
     _particles.clear();
+    setState(() {});
     _frameRevision.value++;
   }
 
@@ -498,6 +503,16 @@ class _GamePageState extends State<GamePage>
                 ),
               ),
             ),
+            Text(
+              game.difficulty == GameDifficulty.hard ? 'DIFÍCIL' : 'NORMAL',
+              style: const TextStyle(
+                color: _violet,
+                fontSize: 9,
+                letterSpacing: .7,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(width: 4),
             IconButton(
               tooltip: 'Calibrar sensor',
               onPressed: _calibrate,
@@ -790,38 +805,40 @@ class _GamePageState extends State<GamePage>
         color: Colors.black.withValues(alpha: .72),
         alignment: Alignment.center,
         padding: const EdgeInsets.all(22),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 340),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
-            decoration: BoxDecoration(
-              color: const Color(0xff111a2b),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: color.withValues(alpha: .55)),
-              boxShadow: [
-                BoxShadow(color: color.withValues(alpha: .18), blurRadius: 30)
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 48, color: color),
-                const SizedBox(height: 14),
-                Text(title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        color: color,
-                        fontSize: 19,
-                        letterSpacing: 1,
-                        fontWeight: FontWeight.w900)),
-                const SizedBox(height: 10),
-                Text(subtitle,
-                    textAlign: TextAlign.center,
-                    style:
-                        const TextStyle(color: Color(0xffaab5cb), height: 1.5)),
-                const SizedBox(height: 20),
-                ...actions,
-              ],
+        child: SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 340),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+              decoration: BoxDecoration(
+                color: const Color(0xff111a2b),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: color.withValues(alpha: .55)),
+                boxShadow: [
+                  BoxShadow(color: color.withValues(alpha: .18), blurRadius: 30)
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 48, color: color),
+                  const SizedBox(height: 14),
+                  Text(title,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: color,
+                          fontSize: 19,
+                          letterSpacing: 1,
+                          fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 10),
+                  Text(subtitle,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Color(0xffaab5cb), height: 1.5)),
+                  const SizedBox(height: 20),
+                  ...actions,
+                ],
+              ),
             ),
           ),
         ),
@@ -865,38 +882,32 @@ class _GamePageState extends State<GamePage>
                 builder: (context, constraints) {
                   final boardSize =
                       Size(constraints.maxWidth, constraints.maxHeight);
-                  if (boardSize != game.size) {
-                    game.reset(boardSize, difficulty: game.difficulty);
-                  }
-                  if (_awaitingStart) {
-                    _awaitingStart = false;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (!mounted || _showHome) return;
-                      game.start();
-                      _frameRevision.value++;
-                    });
+                  if (boardSize.width >= 40 &&
+                      boardSize.height >= 40 &&
+                      boardSize != game.size) {
+                    game.resize(boardSize);
                   }
                   return ClipRRect(
                     borderRadius: BorderRadius.circular(20),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        CustomPaint(
-                          painter: GamePainter(
-                            game: game,
-                            trail: _trail,
-                            particles: _particles,
-                            repulsorProgress: () => _repulsorProgress,
-                            repaint: _frameRevision,
+                        RepaintBoundary(
+                          child: CustomPaint(
+                            painter: GamePainter(
+                              game: game,
+                              trail: _trail,
+                              particles: _particles,
+                              repulsorProgress: () => _repulsorProgress,
+                              repaint: _frameRevision,
+                            ),
                           ),
                         ),
-                        Positioned.fill(
-                          child: AnimatedBuilder(
-                            animation: _frameRevision,
-                            builder: (context, _) =>
-                                _activeOverlay() ?? const SizedBox.shrink(),
-                          ),
-                        ),
+                        if (_paused ||
+                            game.status == GameStatus.levelComplete ||
+                            game.status == GameStatus.victory ||
+                            game.status == GameStatus.gameOver)
+                          Positioned.fill(child: _activeOverlay()!),
                       ],
                     ),
                   );

@@ -28,6 +28,7 @@ void main() {
     await tester.pumpWidget(const GravityApp());
     await tester.tap(find.text('JUGAR'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
 
     expect(find.text('PUNTOS'), findsOneWidget);
     await tester.tap(find.byTooltip('Pausar'));
@@ -38,5 +39,32 @@ void main() {
     await tester.tap(find.text('REANUDAR'));
     await tester.pump();
     expect(find.text('PAUSA'), findsNothing);
+  });
+
+  testWidgets('starts a new run with the selected difficulty',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const GravityApp());
+    await tester.tap(find.text('DIFÍCIL'));
+    await tester.pump();
+    await tester.tap(find.text('JUGAR'));
+    await tester.pump();
+
+    expect(find.text('PUNTOS'), findsOneWidget);
+    expect(find.text('DIFÍCIL'), findsOneWidget);
+  });
+
+  testWidgets('keeps the active game through app lifecycle changes',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const GravityApp());
+    await tester.tap(find.text('JUGAR'));
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.text('PUNTOS'), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('PUNTOS'), findsOneWidget);
   });
 }
