@@ -24,7 +24,6 @@ class MainApp extends StatelessWidget {
   }
 }
 
-
 class Tile extends StatelessWidget {
   const Tile(this.letter, this.hitType, {super.key});
 
@@ -65,13 +64,6 @@ class GamePage extends StatefulWidget {
   State<GamePage> createState() => _GamePageState();
 }
 
-class GamePage extends StatefulWidget {
-  GamePage({super.key});
-
-  @override
-  State<GamePage> createState() => _GamePageState();
-}
-
 class _GamePageState extends State<GamePage> {
   final Game _game = Game();
 
@@ -104,7 +96,6 @@ class _GamePageState extends State<GamePage> {
     );
   }
 }
-
 
 
 class GuessInput extends StatefulWidget {
