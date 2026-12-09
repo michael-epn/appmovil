@@ -250,7 +250,7 @@ class _GamePageState extends State<GamePage>
         calibrationPending = false;
       }
       if (!manual) {
-        tilt = latestRawTilt - baseTilt;
+        tilt = GravityGame.tiltRelativeTo(latestRawTilt, baseTilt);
         tiltZ = event.z;
       }
     }, onError: (Object error) {
@@ -923,7 +923,8 @@ class _GamePageState extends State<GamePage>
                     tilt = Offset.zero;
                     tiltZ = 0;
                     if (!manual && hasAccelerometerSample) {
-                      tilt = latestRawTilt - baseTilt;
+                      tilt =
+                          GravityGame.tiltRelativeTo(latestRawTilt, baseTilt);
                     }
                   }),
                 ),

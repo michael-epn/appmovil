@@ -5,6 +5,19 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_gravity_ball/game.dart';
 
 void main() {
+  test('la calibracion descuenta la inclinacion base del sensor', () {
+    const baseTilt = Offset(3, -1.5);
+
+    expect(GravityGame.tiltRelativeTo(baseTilt, baseTilt), Offset.zero);
+    expect(
+      GravityGame.tiltRelativeTo(
+        baseTilt + const Offset(-2, 4),
+        baseTilt,
+      ),
+      const Offset(-2, 4),
+    );
+  });
+
   test('recoger objetivo suma diez puntos', () {
     final g = GravityGame()..reset(const Size(320, 500));
     g.running = true;
@@ -94,6 +107,20 @@ void main() {
     expect(g.status, GameStatus.gameOver);
     expect(g.running, isFalse);
     expect(g.lives, 3);
+  });
+
+  test('perder todas las vidas termina la partida', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+
+    for (var i = 0; i < 3; i++) {
+      g.ball = g.obstacles.first.center;
+      expect(g.step(Offset.zero, .1), -1);
+    }
+
+    expect(g.lives, 0);
+    expect(g.status, GameStatus.gameOver);
+    expect(g.running, isFalse);
   });
 
   test('dificil reduce el tiempo y aumenta los objetivos y obstaculos', () {

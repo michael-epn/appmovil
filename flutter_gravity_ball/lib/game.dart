@@ -86,6 +86,9 @@ class GravityGame {
   int get movingObstacleCount =>
       obstacleVelocities.where((velocity) => velocity != Offset.zero).length;
 
+  static Offset tiltRelativeTo(Offset rawTilt, Offset baseTilt) =>
+      rawTilt - baseTilt;
+
   void reset(Size s, {GameDifficulty? difficulty}) {
     size = s;
     if (difficulty != null) this.difficulty = difficulty;
