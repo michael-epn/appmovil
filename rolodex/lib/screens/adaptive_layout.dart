@@ -1,7 +1,7 @@
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
-import 'contact_groups.dart';
+import 'contacts.dart';
 
 const largeScreenMinWidth = 600;
 
@@ -30,32 +30,25 @@ class _AdaptiveLayoutState extends State<AdaptiveLayout> {
         if (isLargeScreen) {
           return _buildLargeScreenLayout();
         } else {
-          // For small screens, use the original, navigation-style approach.
-          return const ContactGroupsPage();
+          return const ContactListsPage(listId: 0); // New, temporary
         }
       },
     );
   }
 
   Widget _buildLargeScreenLayout() {
-    return const CupertinoPageScaffold(
+    return CupertinoPageScaffold(
       backgroundColor: CupertinoColors.extraLightBackgroundGray,
-      child: SafeArea(child: Row(children: [Text('Sidebar'), Text('Details')])),
+      child: SafeArea(
+        child: Row(
+          children: [
+            const SizedBox(width: 320, child: Text('Sidebar placeholder')),
+            Container(width: 1, color: CupertinoColors.separator),
+            const Expanded(child: Text('Details placeholder')),
+          ],
+        ),
+      ),
     );
   }
 }
 
-Widget _buildLargeScreenLayout() {
-  return CupertinoPageScaffold(
-    backgroundColor: CupertinoColors.extraLightBackgroundGray,
-    child: SafeArea(
-      child: Row(
-        children: [
-          const SizedBox(width: 320, child: Text('Sidebar placeholder')),
-          Container(width: 1, color: CupertinoColors.separator),
-          const Expanded(child: Text('Details placeholder')),
-        ],
-      ),
-    ),
-  );
-}
