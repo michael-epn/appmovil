@@ -18,7 +18,7 @@ class MainApp extends StatelessWidget {
             child: Text('Birdle'),
           ),
         ),
-        body: Center(child: GamePage()),
+        body: const Center(child: GamePage()),
       ),
     );
   }
@@ -33,8 +33,8 @@ class Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedContainer(
-      duration: Duration(milliseconds: 500),
-      curve: Curves.bounceIn, // NEW
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.bounceIn,
       height: 60,
       width: 60,
       decoration: BoxDecoration(
@@ -56,52 +56,125 @@ class Tile extends StatelessWidget {
   }
 }
 
-
 class GamePage extends StatefulWidget {
-  GamePage({super.key});
+  const GamePage({super.key});
 
   @override
   State<GamePage> createState() => _GamePageState();
 }
 
 class _GamePageState extends State<GamePage> {
-  final Game _game = Game();
+  Game _game = Game();
+  String? _statusMessage;
+
+  bool get _didWin => _game.guesses.any(
+        (row) => row.every((letter) => letter.type == HitType.hit),
+      );
+
+  bool get _noAttemptsLeft => _game.guesses.every(
+        (row) => row.every((letter) => letter.char.isNotEmpty),
+      );
+
+  bool _handleGuess(String rawGuess) {
+    final guess = rawGuess.trim().toLowerCase();
+
+    if (_didWin || _noAttemptsLeft) {
+      setState(() {
+        _statusMessage = 'La partida terminó. Presiona "Nueva partida".';
+      });
+      return false;
+    }
+
+    if (guess.length != 5) {
+      setState(() {
+        _statusMessage = 'Escribe exactamente 5 letras.';
+      });
+      return false;
+    }
+
+    if (!legalWords.contains(guess)) {
+      setState(() {
+        _statusMessage =
+            '"$guess" no está en el diccionario.';
+      });
+      return false;
+    }
+
+    setState(() {
+      _game.guess(guess);
+      if (_didWin) {
+        _statusMessage = '¡Ganaste! Adivinaste la palabra.';
+      } else if (_noAttemptsLeft) {
+        _statusMessage = 'Sin intentos disponibles.';
+      } else {
+        _statusMessage = null;
+      }
+    });
+    return true;
+  }
+
+  void _resetGame() {
+    setState(() {
+      _game = Game();
+      _statusMessage = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(8.0),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
+          if (_statusMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8.0),
+              child: Text(
+                _statusMessage!,
+                style: TextStyle(
+                  color: _didWin ? Colors.green.shade700 : Colors.red.shade700,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           for (var guess in _game.guesses)
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 for (var letter in guess)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 2.5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 2.5,
+                      vertical: 2.5,
+                    ),
                     child: Tile(letter.char, letter.type),
-                  )
+                  ),
               ],
             ),
-          GuessInput(
-            onSubmitGuess: (String guess) {
-              setState(() { // NEW
-                _game.guess(guess);
-              });
-            },
+          const SizedBox(height: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: GuessInput(onSubmitGuess: _handleGuess),
           ),
+          if (_didWin || _noAttemptsLeft)
+            Padding(
+              padding: const EdgeInsets.only(top: 8.0),
+              child: ElevatedButton(
+                onPressed: _resetGame,
+                child: const Text('Nueva partida'),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-
 class GuessInput extends StatefulWidget {
   const GuessInput({super.key, required this.onSubmitGuess});
 
-  final void Function(String) onSubmitGuess;
+  final bool Function(String) onSubmitGuess;
 
   @override
   State<GuessInput> createState() => _GuessInputState();
@@ -119,8 +192,9 @@ class _GuessInputState extends State<GuessInput> {
   }
 
   void _onSubmit() {
-    widget.onSubmitGuess(_textEditingController.text.trim());
-    _textEditingController.clear();
+    if (widget.onSubmitGuess(_textEditingController.text)) {
+      _textEditingController.clear();
+    }
     _focusNode.requestFocus();
   }
 
@@ -129,27 +203,22 @@ class _GuessInputState extends State<GuessInput> {
     return Row(
       children: [
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: TextField(
-              maxLength: 5,
-              focusNode: _focusNode,
-              autofocus: true,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(35)),
-                ),
+          child: TextField(
+            maxLength: 5,
+            focusNode: _focusNode,
+            autofocus: true,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(35)),
               ),
-              controller: _textEditingController,
-              onSubmitted: (input) {
-                _onSubmit();
-              },
             ),
+            controller: _textEditingController,
+            onSubmitted: (_) => _onSubmit(),
           ),
         ),
+        const SizedBox(width: 8),
         IconButton(
-          padding: EdgeInsets.zero,
-          icon: const Icon(Icons.arrow_circle_up),
+          icon: const Icon(Icons.arrow_circle_up, size: 32),
           onPressed: _onSubmit,
         ),
       ],
