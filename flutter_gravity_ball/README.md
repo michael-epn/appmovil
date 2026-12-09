@@ -22,11 +22,14 @@ El objetivo es controlar una bolita inclinando el celular, recoger objetivos ver
 | Elemento | Comportamiento |
 |---|---|
 | 🟠 Bolita | Se mueve según la inclinación del dispositivo |
-| 🟢 Objetivo | Otorga 10 puntos y cambia de posición |
-| 🟥 Obstáculos | Restan una vida y devuelven la bolita al centro |
+| 🟢 Objetivo | Suma puntos con combos y cambia de posición |
+| 🟥 Obstáculos | Restan una vida; un escudo puede absorber un impacto |
 | ❤️ Vidas | Tres por partida |
 | Bordes | Rebote con pérdida de velocidad |
-| Vibración | Retroalimentación háptica al recoger objetivos o chocar |
+| Power-ups | Escudo, imán y cámara lenta por cinco segundos |
+| Récords | Puntaje máximo y nivel alcanzado guardados localmente |
+| Audio y vibración | Sonidos arcade sintetizados y preferencias independientes |
+| Dificultad | Modos Normal y Difícil |
 | Control manual | Flechas táctiles para probar sin sensor |
 | Ciclo de vida | Pausa al salir de la aplicación |
 
@@ -91,7 +94,7 @@ flutter run
 
 Si hay varios dispositivos, utiliza `flutter run -d ID_DEL_DISPOSITIVO`.
 
-Pulsa **Jugar / continuar**, inclina suavemente el teléfono y observa el movimiento. Para el emulador, activa **Control manual** y mantén pulsadas las flechas.
+Pulsa **Jugar**, selecciona la dificultad e inclina suavemente el teléfono. Para el emulador, activa **Control manual** y mantén pulsadas las flechas. Usa los controles del HUD para silenciar el audio o desactivar la vibración.
 
 ## Generar la APK
 
@@ -130,7 +133,8 @@ flowchart TD
     E --> F[Posición, velocidad, colisiones y puntaje]
     F --> G[setState]
     G --> H[CustomPainter / Canvas]
-    F --> I[HapticFeedback]
+    F --> I[AudioPlayer y HapticFeedback]
+    G --> J[shared_preferences: récord y preferencias]
 ```
 
 ### Estructura del código
@@ -231,7 +235,7 @@ Prueba también en un celular físico: inclinación en cuatro direcciones, rebot
 | Básico | Mostrar la velocidad de la bolita |
 | Intermedio | Incorporar niveles y nuevos obstáculos |
 | Intermedio | Agregar un temporizador y dificultad progresiva |
-| Avanzado | Guardar el récord localmente y añadir calibración del sensor |
+| Avanzado | Crear perfiles de jugador o sincronizar récords entre dispositivos |
 
 **Entregable sugerido:** repositorio GitHub con el código modificado, descripción de los cambios, capturas de pantalla y video de funcionamiento en un celular.
 
@@ -240,6 +244,8 @@ Prueba también en un celular físico: inclinación en cuatro direcciones, rebot
 - [Documentación de Flutter](https://docs.flutter.dev/)
 - [Dart](https://dart.dev/)
 - [sensors_plus](https://pub.dev/packages/sensors_plus)
+- [shared_preferences](https://pub.dev/packages/shared_preferences)
+- [audioplayers](https://pub.dev/packages/audioplayers)
 - [Sensores de Android](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview)
 
 ---

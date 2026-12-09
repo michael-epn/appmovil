@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'game.dart';
 
@@ -14,6 +16,68 @@ const _panel = Color(0xff111a2b);
 const _cyan = Color(0xff36f1e2);
 const _violet = Color(0xffa77bff);
 const _pink = Color(0xffff4f8b);
+
+enum _SoundEffect { collect, collision, powerUp, shield, levelUp }
+
+class _ArcadeSounds {
+  static const int _sampleRate = 22050;
+  final Map<_SoundEffect, Uint8List> _cache = {};
+
+  Uint8List bytesFor(_SoundEffect effect) =>
+      _cache.putIfAbsent(effect, () => _createWave(effect));
+
+  Uint8List _createWave(_SoundEffect effect) {
+    final duration = switch (effect) {
+      _SoundEffect.collect => .10,
+      _SoundEffect.collision => .20,
+      _SoundEffect.powerUp => .16,
+      _SoundEffect.shield => .16,
+      _SoundEffect.levelUp => .32,
+    };
+    final sampleCount = (_sampleRate * duration).round();
+    final bytes = Uint8List(44 + sampleCount * 2);
+    final data = ByteData.sublistView(bytes);
+    void writeText(int offset, String value) {
+      for (var i = 0; i < value.length; i++) {
+        bytes[offset + i] = value.codeUnitAt(i);
+      }
+    }
+
+    writeText(0, 'RIFF');
+    data.setUint32(4, bytes.length - 8, Endian.little);
+    writeText(8, 'WAVE');
+    writeText(12, 'fmt ');
+    data.setUint32(16, 16, Endian.little);
+    data.setUint16(20, 1, Endian.little);
+    data.setUint16(22, 1, Endian.little);
+    data.setUint32(24, _sampleRate, Endian.little);
+    data.setUint32(28, _sampleRate * 2, Endian.little);
+    data.setUint16(32, 2, Endian.little);
+    data.setUint16(34, 16, Endian.little);
+    writeText(36, 'data');
+    data.setUint32(40, sampleCount * 2, Endian.little);
+
+    for (var i = 0; i < sampleCount; i++) {
+      final time = i / _sampleRate;
+      final progress = i / sampleCount;
+      final frequency = switch (effect) {
+        _SoundEffect.collect => 760.0,
+        _SoundEffect.collision => 115.0 + (1 - progress) * 55,
+        _SoundEffect.powerUp => 510.0 + progress * 260,
+        _SoundEffect.shield => 330.0,
+        _SoundEffect.levelUp => progress < .48 ? 600.0 : 880.0,
+      };
+      final envelope = min(1.0, progress * 18) * pow(1 - progress, 1.4);
+      var wave = sin(2 * pi * frequency * time);
+      if (effect == _SoundEffect.powerUp) {
+        wave = (wave + .35 * sin(4 * pi * frequency * time)) / 1.35;
+      }
+      final sample = (wave * envelope * .52 * 32767).round();
+      data.setInt16(44 + i * 2, sample, Endian.little);
+    }
+    return bytes;
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +118,8 @@ class _GamePageState extends State<GamePage>
   final List<Offset> _trail = [];
   final List<GameParticle> _particles = [];
   final Random _random = Random();
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  final _ArcadeSounds _sounds = _ArcadeSounds();
 
   late final Ticker ticker;
   StreamSubscription<AccelerometerEvent>? subscription;
@@ -75,6 +141,10 @@ class _GamePageState extends State<GamePage>
       shakeSensorError = false,
       foreground = true;
   int _highScore = 0;
+  int _highestLevel = 1;
+  bool _vibrationEnabled = true, _soundEnabled = true;
+  bool _vibrationPreferenceChanged = false, _soundPreferenceChanged = false;
+  SharedPreferences? _preferences;
 
   Duration get _repulsorRemaining {
     final remaining = nextRepulsorAt?.difference(DateTime.now());
@@ -93,7 +163,80 @@ class _GamePageState extends State<GamePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ticker = createTicker(tick)..start();
+    unawaited(_loadPreferences());
     listen();
+  }
+
+  Future<void> _loadPreferences() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final storedHighScore = preferences.getInt('highScore') ?? 0;
+    final storedHighestLevel = preferences.getInt('highestLevel') ?? 1;
+    final shouldPersistProgress =
+        _highScore > storedHighScore || _highestLevel > storedHighestLevel;
+    setState(() {
+      _preferences = preferences;
+      _highScore = max(_highScore, storedHighScore);
+      _highestLevel = max(_highestLevel, storedHighestLevel);
+      if (!_vibrationPreferenceChanged) {
+        _vibrationEnabled = preferences.getBool('vibrationEnabled') ?? true;
+      }
+      if (!_soundPreferenceChanged) {
+        _soundEnabled = preferences.getBool('soundEnabled') ?? true;
+      }
+    });
+    if (shouldPersistProgress) unawaited(_persistProgress());
+    if (_vibrationPreferenceChanged) {
+      unawaited(_persistPreference('vibrationEnabled', _vibrationEnabled));
+    }
+    if (_soundPreferenceChanged) {
+      unawaited(_persistPreference('soundEnabled', _soundEnabled));
+    }
+  }
+
+  Future<void> _persistProgress() async {
+    final preferences = _preferences ??= await SharedPreferences.getInstance();
+    await preferences.setInt('highScore', _highScore);
+    await preferences.setInt('highestLevel', _highestLevel);
+  }
+
+  Future<void> _persistPreference(String key, bool value) async {
+    final preferences = _preferences ??= await SharedPreferences.getInstance();
+    await preferences.setBool(key, value);
+  }
+
+  void _emitHaptic(Future<void> Function() feedback) {
+    if (_vibrationEnabled) unawaited(feedback());
+  }
+
+  void _playSound(_SoundEffect effect) {
+    if (!_soundEnabled) return;
+    unawaited(
+      _audioPlayer.play(
+        BytesSource(_sounds.bytesFor(effect)),
+        volume: .45,
+      ),
+    );
+  }
+
+  Future<void> _levelUpFeedback() async {
+    if (!_vibrationEnabled) return;
+    await HapticFeedback.mediumImpact();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await HapticFeedback.mediumImpact();
+  }
+
+  void _updateRecords() {
+    var changed = false;
+    if (game.score > _highScore) {
+      _highScore = game.score;
+      changed = true;
+    }
+    if (game.level > _highestLevel) {
+      _highestLevel = game.level;
+      changed = true;
+    }
+    if (changed) unawaited(_persistProgress());
   }
 
   void listen() {
@@ -133,7 +276,7 @@ class _GamePageState extends State<GamePage>
           (nextRepulsorAt == null || !now.isBefore(nextRepulsorAt!))) {
         game.activateRepulsor();
         nextRepulsorAt = now.add(const Duration(seconds: 8));
-        HapticFeedback.mediumImpact();
+        _emitHaptic(HapticFeedback.mediumImpact);
         _frameRevision.value++;
       }
     }, onError: (Object error) {
@@ -166,16 +309,32 @@ class _GamePageState extends State<GamePage>
       final previousTarget = game.target;
       final event = game.step(tilt, dt);
       if (event == 1) {
-        HapticFeedback.selectionClick();
+        _emitHaptic(HapticFeedback.lightImpact);
+        _playSound(_SoundEffect.collect);
         _explode(previousTarget, _cyan);
+      } else if (event == 2) {
+        _emitHaptic(HapticFeedback.selectionClick);
+        _playSound(_SoundEffect.powerUp);
+        _explode(game.ball, _violet);
+      } else if (event == -2) {
+        _emitHaptic(HapticFeedback.selectionClick);
+        _playSound(_SoundEffect.shield);
+        _explode(previousBall, _violet);
       } else if (event == -1) {
-        HapticFeedback.heavyImpact();
+        _emitHaptic(HapticFeedback.heavyImpact);
+        _playSound(_SoundEffect.collision);
         _explode(previousBall, _pink);
         _trail.clear();
       }
       _rememberBallPosition();
       _advanceParticles(dt);
-      _highScore = max(_highScore, game.score);
+      _updateRecords();
+      if (game.status != previousStatus &&
+          (game.status == GameStatus.levelComplete ||
+              game.status == GameStatus.victory)) {
+        unawaited(_levelUpFeedback());
+        _playSound(_SoundEffect.levelUp);
+      }
       if (game.status != previousStatus && mounted) setState(() {});
     } else if (_particles.isNotEmpty) {
       _advanceParticles(dt);
@@ -244,6 +403,7 @@ class _GamePageState extends State<GamePage>
     WidgetsBinding.instance.removeObserver(this);
     subscription?.cancel();
     userAccelerometerSubscription?.cancel();
+    unawaited(_audioPlayer.dispose());
     ticker.dispose();
     _frameRevision.dispose();
     super.dispose();
@@ -292,6 +452,7 @@ class _GamePageState extends State<GamePage>
 
   void _nextLevel() {
     game.advanceToNextLevel();
+    _updateRecords();
     _trail.clear();
     _particles.clear();
     setState(() {});
@@ -447,12 +608,22 @@ class _GamePageState extends State<GamePage>
                           const Icon(Icons.emoji_events,
                               color: Color(0xffffd166)),
                           const SizedBox(width: 12),
-                          const Expanded(
-                            child: Text('RÉCORD MÁXIMO',
-                                style: TextStyle(
-                                    color: Color(0xff9aa7bf),
-                                    letterSpacing: 1,
-                                    fontSize: 11)),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('RÉCORD MÁXIMO',
+                                    style: TextStyle(
+                                        color: Color(0xff9aa7bf),
+                                        letterSpacing: 1,
+                                        fontSize: 11)),
+                                const SizedBox(height: 3),
+                                Text('NIVEL MÁXIMO $_highestLevel',
+                                    style: const TextStyle(
+                                        color: Color(0xff75839e),
+                                        fontSize: 10)),
+                              ],
+                            ),
                           ),
                           Text('$_highScore',
                               style: const TextStyle(
@@ -513,6 +684,36 @@ class _GamePageState extends State<GamePage>
               ),
             ),
             const SizedBox(width: 4),
+            IconButton(
+              tooltip: _soundEnabled ? 'Silenciar sonido' : 'Activar sonido',
+              onPressed: () {
+                final enabled = !_soundEnabled;
+                _soundPreferenceChanged = true;
+                setState(() => _soundEnabled = enabled);
+                unawaited(_persistPreference('soundEnabled', enabled));
+              },
+              icon: Icon(
+                _soundEnabled ? Icons.volume_up_rounded : Icons.volume_off,
+                color: _soundEnabled ? _cyan : const Color(0xff8996b0),
+              ),
+            ),
+            IconButton(
+              tooltip: _vibrationEnabled
+                  ? 'Desactivar vibración'
+                  : 'Activar vibración',
+              onPressed: () {
+                final enabled = !_vibrationEnabled;
+                _vibrationPreferenceChanged = true;
+                setState(() => _vibrationEnabled = enabled);
+                unawaited(_persistPreference('vibrationEnabled', enabled));
+              },
+              icon: Icon(
+                _vibrationEnabled
+                    ? Icons.vibration_rounded
+                    : Icons.phone_android_rounded,
+                color: _vibrationEnabled ? _violet : const Color(0xff8996b0),
+              ),
+            ),
             IconButton(
               tooltip: 'Calibrar sensor',
               onPressed: _calibrate,
@@ -676,8 +877,28 @@ class _GamePageState extends State<GamePage>
               ],
             ),
           ),
+          if (game.activePowerUpRemaining > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Text(
+                '${_powerUpName(game)} · ${game.activePowerUpRemaining.ceil()}s',
+                style: const TextStyle(
+                  color: _violet,
+                  fontSize: 10,
+                  letterSpacing: .8,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
         ],
       );
+
+  String _powerUpName(GravityGame currentGame) {
+    if (currentGame.shieldActive) return 'ESCUDO ACTIVO';
+    if (currentGame.magnetActive) return 'IMÁN ACTIVO';
+    if (currentGame.slowMotionActive) return 'CÁMARA LENTA ACTIVA';
+    return '';
+  }
 
   Widget _buildControls() => Padding(
         padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
@@ -970,6 +1191,28 @@ class GamePainter extends CustomPainter {
   static final Paint _targetGlowPaint = Paint()
     ..color = const Color(0xff72ff9a).withValues(alpha: .75)
     ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
+  static final Paint _obstacleFillPaint = Paint();
+  static final Paint _obstacleEdgePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.2;
+  static final Paint _powerUpFillPaint = Paint();
+  static final Paint _powerUpInnerPaint = Paint()
+    ..color = const Color(0xff10182a);
+  static final Paint _powerUpGlyphPaint = Paint();
+  static final Paint _magnetGlyphPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.5;
+  static final Paint _targetFillPaint = Paint()
+    ..color = const Color(0xff63ff9c);
+  static final Paint _targetInnerPaint = Paint()
+    ..color = const Color(0xff173e35);
+  static final Paint _targetCorePaint = Paint()
+    ..color = const Color(0xffe6ffef);
+  static final Paint _trailPaint = Paint();
+  static final Paint _particlePaint = Paint();
+  static final Paint _ballPaint = Paint()..color = _cyan;
+  static final Paint _ballHighlightPaint = Paint()
+    ..color = const Color(0xffeaffff);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -988,6 +1231,7 @@ class GamePainter extends CustomPainter {
     _drawSpawnZone(canvas, size);
     _drawRepulsor(canvas, size);
     _drawObstacles(canvas);
+    _drawPowerUp(canvas);
     _drawTarget(canvas);
     _drawTrail(canvas);
     _drawParticles(canvas);
@@ -1048,37 +1292,85 @@ class GamePainter extends CustomPainter {
       final rect =
           RRect.fromRectAndRadius(game.obstacles[i], const Radius.circular(7));
       canvas.drawRRect(rect, _obstacleGlowPaint);
-      canvas.drawRRect(
-        rect,
-        Paint()..color = const Color(0xff5d1b3d),
-      );
-      canvas.drawRRect(
-        rect,
-        Paint()
-          ..color = _pink
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2,
-      );
+      _obstacleFillPaint.color = const Color(0xff5d1b3d);
+      canvas.drawRRect(rect, _obstacleFillPaint);
+      _obstacleEdgePaint.color = _pink;
+      canvas.drawRRect(rect, _obstacleEdgePaint);
     }
   }
 
   void _drawTarget(Canvas canvas) {
     canvas.drawCircle(game.target, game.targetRadius + 5, _targetGlowPaint);
-    canvas.drawCircle(
-      game.target,
-      game.targetRadius,
-      Paint()..color = const Color(0xff63ff9c),
-    );
-    canvas.drawCircle(
-      game.target,
-      game.targetRadius - 4,
-      Paint()..color = const Color(0xff173e35),
-    );
-    canvas.drawCircle(
-      game.target,
-      3,
-      Paint()..color = const Color(0xffe6ffef),
-    );
+    canvas.drawCircle(game.target, game.targetRadius, _targetFillPaint);
+    canvas.drawCircle(game.target, game.targetRadius - 4, _targetInnerPaint);
+    canvas.drawCircle(game.target, 3, _targetCorePaint);
+  }
+
+  static final Map<PowerUpType, Color> _powerUpColors = {
+    PowerUpType.shield: _violet,
+    PowerUpType.magnet: const Color(0xff4a9dff),
+    PowerUpType.slowMotion: const Color(0xff63c8ff),
+  };
+  static final Map<PowerUpType, Paint> _powerUpGlowPaints = {
+    for (final type in PowerUpType.values)
+      type: Paint()
+        ..color = _powerUpColors[type]!.withValues(alpha: .7)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 11),
+  };
+
+  void _drawPowerUp(Canvas canvas) {
+    final pickup = game.powerUp;
+    if (pickup == null) return;
+    final color = _powerUpColors[pickup.type]!;
+    canvas.drawCircle(pickup.position, 17, _powerUpGlowPaints[pickup.type]!);
+    _powerUpFillPaint.color = color;
+    canvas.drawCircle(pickup.position, 12, _powerUpFillPaint);
+    canvas.drawCircle(pickup.position, 9, _powerUpInnerPaint);
+
+    switch (pickup.type) {
+      case PowerUpType.shield:
+        final center = pickup.position;
+        final path = Path()
+          ..moveTo(center.dx, center.dy - 6)
+          ..lineTo(center.dx + 5, center.dy - 4)
+          ..lineTo(center.dx + 4, center.dy + 2)
+          ..lineTo(center.dx, center.dy + 6)
+          ..lineTo(center.dx - 4, center.dy + 2)
+          ..lineTo(center.dx - 5, center.dy - 4)
+          ..close();
+        _powerUpGlyphPaint
+          ..color = color
+          ..style = PaintingStyle.fill;
+        canvas.drawPath(path, _powerUpGlyphPaint);
+      case PowerUpType.magnet:
+        canvas.drawArc(
+          Rect.fromCenter(center: pickup.position, width: 10, height: 12),
+          0,
+          pi,
+          false,
+          _magnetGlyphPaint..color = color,
+        );
+        canvas.drawLine(
+          pickup.position + const Offset(-5, 0),
+          pickup.position + const Offset(-5, -5),
+          _magnetGlyphPaint,
+        );
+        canvas.drawLine(
+          pickup.position + const Offset(5, 0),
+          pickup.position + const Offset(5, -5),
+          _magnetGlyphPaint,
+        );
+      case PowerUpType.slowMotion:
+        canvas.drawLine(
+            pickup.position + const Offset(-2, -5),
+            pickup.position + const Offset(-2, 5),
+            _magnetGlyphPaint
+              ..color = color
+              ..strokeWidth = 2.3
+              ..strokeCap = StrokeCap.round);
+        canvas.drawLine(pickup.position + const Offset(2, -5),
+            pickup.position + const Offset(2, 5), _magnetGlyphPaint);
+    }
   }
 
   void _drawTrail(Canvas canvas) {
@@ -1087,7 +1379,7 @@ class GamePainter extends CustomPainter {
       canvas.drawCircle(
         trail[i],
         game.radius * (.2 + progress * .45),
-        Paint()..color = _cyan.withValues(alpha: .035 + progress * .24),
+        _trailPaint..color = _cyan.withValues(alpha: .035 + progress * .24),
       );
     }
   }
@@ -1099,23 +1391,16 @@ class GamePainter extends CustomPainter {
       canvas.drawCircle(
         particle.position,
         1.5 + (1 - progress) * 2.5,
-        Paint()..color = particle.color.withValues(alpha: alpha),
+        _particlePaint..color = particle.color.withValues(alpha: alpha),
       );
     }
   }
 
   void _drawBall(Canvas canvas) {
     canvas.drawCircle(game.ball, game.radius + 3, _ballGlowPaint);
+    canvas.drawCircle(game.ball, game.radius, _ballPaint);
     canvas.drawCircle(
-      game.ball,
-      game.radius,
-      Paint()..color = _cyan,
-    );
-    canvas.drawCircle(
-      game.ball - const Offset(4, 5),
-      game.radius * .42,
-      Paint()..color = const Color(0xffeaffff),
-    );
+        game.ball - const Offset(4, 5), game.radius * .42, _ballHighlightPaint);
   }
 
   @override

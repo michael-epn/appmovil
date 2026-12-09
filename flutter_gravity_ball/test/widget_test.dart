@@ -7,10 +7,15 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter_gravity_ball/main.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   testWidgets('Gravity app starts with a playable menu',
       (WidgetTester tester) async {
     await tester.pumpWidget(const GravityApp());
@@ -66,5 +71,37 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(find.text('PUNTOS'), findsOneWidget);
+  });
+
+  testWidgets('mute and vibration settings are persisted locally',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const GravityApp());
+    await tester.tap(find.text('JUGAR'));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Silenciar sonido'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Desactivar vibración'));
+    await tester.pump();
+
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getBool('soundEnabled'), isFalse);
+    expect(preferences.getBool('vibrationEnabled'), isFalse);
+  });
+
+  testWidgets('loads saved high score and maximum level',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({
+      'highScore': 240,
+      'highestLevel': 3,
+      'soundEnabled': false,
+      'vibrationEnabled': true,
+    });
+
+    await tester.pumpWidget(const GravityApp());
+    await tester.pump();
+
+    expect(find.text('240'), findsOneWidget);
+    expect(find.text('NIVEL MÁXIMO 3'), findsOneWidget);
   });
 }

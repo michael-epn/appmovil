@@ -5,6 +5,15 @@ enum GameStatus { ready, playing, levelComplete, victory, gameOver }
 
 enum GameDifficulty { normal, hard }
 
+enum PowerUpType { shield, magnet, slowMotion }
+
+class PowerUp {
+  final Offset position;
+  final PowerUpType type;
+
+  const PowerUp({required this.position, required this.type});
+}
+
 class GravityGame {
   static const int maxLevel = 5;
   static const int maxCombo = 5;
@@ -43,6 +52,7 @@ class GravityGame {
   List<Rect> obstacles = [];
   List<Offset> obstacleVelocities = [];
   List<double> obstacleDisabledUntil = [];
+  PowerUp? powerUp;
   int score = 0, lives = 3;
   int level = 1, levelCollected = 0, totalCollected = 0, combo = 1;
   bool running = false;
@@ -50,6 +60,10 @@ class GravityGame {
   GameDifficulty difficulty = GameDifficulty.normal;
   double elapsed = 0, levelTimeRemaining = 30;
   double? _lastTargetCollectionElapsed;
+  double _nextPowerUpAt = 8;
+  double _shieldUntil = 0;
+  double _magnetUntil = 0;
+  double _slowMotionUntil = 0;
   double _targetRadius = 12;
 
   int get levelGoal {
@@ -61,6 +75,14 @@ class GravityGame {
 
   double get radius => 14;
   double get targetRadius => _targetRadius;
+  bool get shieldActive => elapsed < _shieldUntil;
+  bool get magnetActive => elapsed < _magnetUntil;
+  bool get slowMotionActive => elapsed < _slowMotionUntil;
+  double get activePowerUpRemaining {
+    final until = max(_shieldUntil, max(_magnetUntil, _slowMotionUntil));
+    return max(0, until - elapsed);
+  }
+
   int get movingObstacleCount =>
       obstacleVelocities.where((velocity) => velocity != Offset.zero).length;
 
@@ -74,6 +96,11 @@ class GravityGame {
     totalCollected = 0;
     combo = 1;
     _lastTargetCollectionElapsed = null;
+    _nextPowerUpAt = 8;
+    _shieldUntil = 0;
+    _magnetUntil = 0;
+    _slowMotionUntil = 0;
+    powerUp = null;
     running = false;
     status = GameStatus.ready;
     elapsed = 0;
@@ -155,6 +182,8 @@ class GravityGame {
     }
 
     obstacleDisabledUntil = List<double>.filled(obstacles.length, 0);
+    powerUp = null;
+    _nextPowerUpAt = elapsed + 8;
     ball = Offset(size.width / 2, size.height / 2);
     velocity = Offset.zero;
     relocate();
@@ -197,14 +226,57 @@ class GravityGame {
     target = const Offset(20, 20);
   }
 
+  void _maybeSpawnPowerUp() {
+    if (powerUp != null || elapsed < _nextPowerUpAt) return;
+
+    final types = PowerUpType.values;
+    for (var attempt = 0; attempt < 100; attempt++) {
+      final position = Offset(
+        24 + random.nextDouble() * max(0, size.width - 48),
+        24 + random.nextDouble() * max(0, size.height - 48),
+      );
+      final isSafe = (position - ball).distance > 70 &&
+          (position - target).distance > 35 &&
+          (position - Offset(size.width / 2, size.height / 2)).distance > 58 &&
+          !obstacles.any((rect) => hits(position, 16, rect));
+      if (isSafe) {
+        powerUp = PowerUp(
+          position: position,
+          type: types[random.nextInt(types.length)],
+        );
+        _nextPowerUpAt = elapsed + 15;
+        return;
+      }
+    }
+
+    _nextPowerUpAt = elapsed + 3;
+  }
+
+  void _collectPowerUp() {
+    final collected = powerUp;
+    if (collected == null) return;
+
+    final expiresAt = elapsed + 5;
+    switch (collected.type) {
+      case PowerUpType.shield:
+        _shieldUntil = expiresAt;
+      case PowerUpType.magnet:
+        _magnetUntil = expiresAt;
+      case PowerUpType.slowMotion:
+        _slowMotionUntil = expiresAt;
+    }
+    powerUp = null;
+  }
+
   void _moveObstacles(double dt) {
     for (var i = 0; i < obstacles.length; i++) {
       var rect = obstacles[i];
       var obstacleVelocity = obstacleVelocities[i];
       if (obstacleVelocity == Offset.zero) continue;
 
-      var left = rect.left + obstacleVelocity.dx * dt;
-      var top = rect.top + obstacleVelocity.dy * dt;
+      final speedScale = slowMotionActive ? .5 : 1.0;
+      var left = rect.left + obstacleVelocity.dx * dt * speedScale;
+      var top = rect.top + obstacleVelocity.dy * dt * speedScale;
       if (left < 0) {
         left = 0;
         obstacleVelocity =
@@ -241,7 +313,8 @@ class GravityGame {
     running = false;
   }
 
-  /// Devuelve 1 al recoger un objetivo, -1 al chocar, 0 en otro caso.
+  /// Devuelve 1 al recoger un objetivo, 2 al tomar un power-up,
+  /// -1 al chocar y -2 cuando el escudo absorbe el impacto.
   int step(Offset tilt, double dt) {
     if (!running ||
         status == GameStatus.victory ||
@@ -262,6 +335,16 @@ class GravityGame {
       return 0;
     }
 
+    _maybeSpawnPowerUp();
+    if (magnetActive) {
+      final difference = ball - target;
+      final distance = difference.distance;
+      if (distance > 0 && distance < 190) {
+        final attraction = min(distance, 110 * dt);
+        target += difference / distance * attraction;
+      }
+    }
+
     _moveObstacles(dt);
     velocity = (velocity + tilt * (95 * dt)) * pow(.97, dt * 60).toDouble();
     if (velocity.distance > 450) velocity = velocity / velocity.distance * 450;
@@ -277,16 +360,25 @@ class GravityGame {
 
     if (obstacles.asMap().entries.any((entry) =>
         isObstacleActive(entry.key) && hits(ball, radius, entry.value))) {
+      ball = Offset(size.width / 2, size.height / 2);
+      velocity = Offset.zero;
+      if (shieldActive) {
+        _shieldUntil = 0;
+        return -2;
+      }
       lives--;
       combo = 1;
       _lastTargetCollectionElapsed = null;
-      ball = Offset(size.width / 2, size.height / 2);
-      velocity = Offset.zero;
       if (lives == 0) {
         status = GameStatus.gameOver;
         running = false;
       }
       return -1;
+    }
+
+    if (powerUp != null && (ball - powerUp!.position).distance <= radius + 12) {
+      _collectPowerUp();
+      return 2;
     }
 
     if ((ball - target).distance <= radius + targetRadius) {

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_gravity_ball/game.dart';
@@ -118,6 +120,74 @@ void main() {
     expect(g.status, GameStatus.playing);
     expect(g.levelTimeRemaining, remainingTime);
     expect(g.size, const Size(400, 600));
+  });
+
+  test('aparece un power-up luego del intervalo de aparicion', () {
+    final g = GravityGame(random: Random(1))
+      ..reset(const Size(320, 500))
+      ..start();
+
+    g.step(Offset.zero, 8);
+
+    expect(g.powerUp, isNotNull);
+    expect((g.powerUp!.position - g.ball).distance, greaterThan(70));
+  });
+
+  test('el escudo absorbe un impacto sin perder vida ni combo', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+    g.combo = 3;
+    g.powerUp = PowerUp(position: g.ball, type: PowerUpType.shield);
+
+    expect(g.step(Offset.zero, .1), 2);
+    expect(g.shieldActive, isTrue);
+    g.ball = g.obstacles.first.center;
+    expect(g.step(Offset.zero, .1), -2);
+    expect(g.lives, 3);
+    expect(g.combo, 3);
+    expect(g.shieldActive, isFalse);
+  });
+
+  test('el iman atrae el objetivo durante cinco segundos', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+    g.target = g.ball + const Offset(100, 0);
+    g.powerUp = PowerUp(position: g.ball, type: PowerUpType.magnet);
+
+    expect(g.step(Offset.zero, .1), 2);
+    expect(g.magnetActive, isTrue);
+    final distanceBeforeAttraction = (g.target - g.ball).distance;
+
+    g.step(Offset.zero, .1);
+
+    expect((g.target - g.ball).distance, lessThan(distanceBeforeAttraction));
+    expect(g.activePowerUpRemaining, closeTo(4.9, .001));
+    g.step(Offset.zero, 5);
+    expect(g.magnetActive, isFalse);
+  });
+
+  test('camara lenta reduce a la mitad la velocidad de obstaculos moviles', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+    final firstLevelGoal = g.levelGoal;
+    for (var i = 0; i < firstLevelGoal; i++) {
+      g.target = g.ball;
+      g.step(Offset.zero, .01);
+    }
+    g.advanceToNextLevel();
+    final movingIndex =
+        g.obstacleVelocities.indexWhere((velocity) => velocity != Offset.zero);
+    g.powerUp = PowerUp(position: g.ball, type: PowerUpType.slowMotion);
+
+    expect(g.step(Offset.zero, .1), 2);
+    expect(g.slowMotionActive, isTrue);
+    final before = g.obstacles[movingIndex].topLeft;
+    final expectedDistance = g.obstacleVelocities[movingIndex].distance * .05;
+
+    g.step(Offset.zero, .1);
+
+    expect((g.obstacles[movingIndex].topLeft - before).distance,
+        closeTo(expectedDistance, .001));
   });
 
   test('combo aumenta en recogidas rapidas y se reinicia al chocar', () {
