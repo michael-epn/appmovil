@@ -70,7 +70,7 @@ class ArticleView extends StatefulWidget {
   State<ArticleView> createState() => _ArticleViewState();
 }
 
-class _ArticleViewState extends State<ArticleView> {
+class _ArticleViewState extends State<ArticleView> {    
   final ArticleViewModel viewModel = ArticleViewModel(ArticleModel());
 
   @override
