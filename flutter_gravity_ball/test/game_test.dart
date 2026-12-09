@@ -29,4 +29,79 @@ void main() {
     expect(g.step(Offset.zero, 2.5), -1);
     expect(g.lives, 2);
   });
+
+  test('avanzar de nivel aumenta dificultad y aplica bonificacion de tiempo',
+      () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+
+    expect(g.levelGoal, 5);
+    expect(g.levelTimeRemaining, 30);
+    expect(g.obstacles, hasLength(3));
+    final firstLevelGoal = g.levelGoal;
+    for (var i = 0; i < firstLevelGoal; i++) {
+      g.target = g.ball;
+      expect(g.step(Offset.zero, .25), 1);
+    }
+
+    expect(g.level, 2);
+    expect(g.levelGoal, 6);
+    expect(g.levelTimeRemaining, 32);
+    expect(g.targetRadius, 11);
+    expect(g.obstacles, hasLength(5));
+    expect(g.movingObstacleCount, 1);
+    expect(g.score, greaterThan(50));
+
+    final movingIndex =
+        g.obstacleVelocities.indexWhere((velocity) => velocity != Offset.zero);
+    final initialPosition = g.obstacles[movingIndex];
+    g.step(Offset.zero, .2);
+    expect(g.obstacles[movingIndex], isNot(initialPosition));
+  });
+
+  test('completar el quinto nivel declara la victoria', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+
+    while (g.status == GameStatus.playing) {
+      g.target = g.ball;
+      g.step(Offset.zero, .01);
+    }
+
+    expect(g.level, GravityGame.maxLevel);
+    expect(g.status, GameStatus.victory);
+    expect(g.running, isFalse);
+  });
+
+  test('agotar el temporizador termina la partida', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+
+    g.step(Offset.zero, 30);
+
+    expect(g.status, GameStatus.gameOver);
+    expect(g.running, isFalse);
+    expect(g.lives, 3);
+  });
+
+  test('combo aumenta en recogidas rapidas y se reinicia al chocar', () {
+    final g = GravityGame()..reset(const Size(320, 500));
+    g.start();
+
+    g.target = g.ball;
+    g.step(Offset.zero, .5);
+    g.target = g.ball;
+    g.step(Offset.zero, .5);
+    expect(g.combo, 2);
+    expect(g.score, 30);
+
+    g.ball = g.obstacles.first.center;
+    expect(g.step(Offset.zero, .5), -1);
+    expect(g.combo, 1);
+
+    g.target = g.ball;
+    g.step(Offset.zero, .5);
+    expect(g.combo, 1);
+    expect(g.score, 40);
+  });
 }

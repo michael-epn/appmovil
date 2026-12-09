@@ -159,9 +159,13 @@ class _GamePageState extends State<GamePage>
   }
 
   void start() {
-    if (game.lives == 0) game.reset(game.size);
+    if (game.status == GameStatus.gameOver ||
+        game.status == GameStatus.victory) {
+      game.reset(game.size);
+    }
     _calibrateToCurrentTilt();
-    setState(() => game.running = true);
+    game.start();
+    setState(() {});
   }
 
   Widget direction(IconData icon, Offset value) => Listener(
@@ -191,6 +195,10 @@ class _GamePageState extends State<GamePage>
                   Text('Vidas: ${game.lives}',
                       style: const TextStyle(fontSize: 20))
                 ])),
+        Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+                'Nivel ${game.level}/${GravityGame.maxLevel} · Objetivos ${game.levelCollected}/${game.levelGoal} · ${game.levelTimeRemaining.ceil()} s')),
         SwitchListTile(
             title: Text(sensorError
                 ? 'Sensor no disponible · control manual'
@@ -241,23 +249,35 @@ class _GamePageState extends State<GamePage>
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Text(
-                                                game.lives == 0
-                                                    ? 'Juego terminado'
-                                                    : 'Gravity Ball',
+                                                game.status ==
+                                                        GameStatus.victory
+                                                    ? '¡Victoria!'
+                                                    : game.status ==
+                                                            GameStatus.gameOver
+                                                        ? 'Juego terminado'
+                                                        : 'Gravity Ball',
                                                 style: Theme.of(context)
                                                     .textTheme
                                                     .headlineSmall),
                                             const SizedBox(height: 12),
                                             Text(
-                                                game.lives == 0
-                                                    ? 'Puntaje final: ${game.score}'
-                                                    : 'Inclina el celular. Recoge los objetivos verdes y evita los obstáculos rojos.',
+                                                game.status ==
+                                                        GameStatus.victory
+                                                    ? 'Completaste los ${GravityGame.maxLevel} niveles. Puntaje final: ${game.score}'
+                                                    : game.status ==
+                                                            GameStatus.gameOver
+                                                        ? '${game.lives == 0 ? 'Te quedaste sin vidas' : 'Se agotó el tiempo'}. Puntaje: ${game.score}'
+                                                        : 'Inclina el celular. Recoge los objetivos verdes y evita los obstáculos rojos.',
                                                 textAlign: TextAlign.center),
                                             const SizedBox(height: 12),
                                             FilledButton(
                                                 onPressed: start,
-                                                child: Text(game.lives == 0
-                                                    ? 'Reiniciar'
+                                                child: Text(game.status ==
+                                                            GameStatus
+                                                                .victory ||
+                                                        game.status ==
+                                                            GameStatus.gameOver
+                                                    ? 'Jugar de nuevo'
                                                     : 'Jugar / continuar'))
                                           ]))))
                       ]));

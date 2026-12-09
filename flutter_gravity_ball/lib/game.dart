@@ -1,36 +1,122 @@
 import 'dart:math';
 import 'package:flutter/widgets.dart';
 
-/// Motor independiente del sensor y de la interfaz.
+enum GameStatus { ready, playing, victory, gameOver }
+
 class GravityGame {
+  static const int maxLevel = 5;
+  static const int maxCombo = 5;
+  static const int timeBonusPerSecond = 5;
+
+  static const List<_LevelConfig> _levels = [
+    _LevelConfig(5, 30, 3, 0, 12),
+    _LevelConfig(6, 32, 4, 1, 11),
+    _LevelConfig(8, 34, 5, 2, 10),
+    _LevelConfig(10, 37, 6, 3, 9),
+    _LevelConfig(12, 40, 7, 4, 8),
+  ];
+
+  static const List<Rect> _staticObstacleLayout = [
+    Rect.fromLTRB(.12, .30, .45, .35),
+    Rect.fromLTRB(.55, .60, .88, .65),
+    Rect.fromLTRB(.20, .78, .60, .83),
+    Rect.fromLTRB(.05, .46, .30, .50),
+    Rect.fromLTRB(.66, .38, .94, .42),
+    Rect.fromLTRB(.32, .17, .68, .21),
+    Rect.fromLTRB(.02, .66, .29, .70),
+  ];
+
+  static const List<_MovingObstacleLayout> _movingObstacleLayout = [
+    _MovingObstacleLayout(.05, .14, .23, .025, true),
+    _MovingObstacleLayout(.78, .17, .025, .20, false),
+    _MovingObstacleLayout(.05, .43, .22, .025, true),
+    _MovingObstacleLayout(.76, .68, .025, .18, false),
+  ];
+
   final Random random;
   GravityGame({Random? random}) : random = random ?? Random();
+
   Size size = Size.zero;
   Offset ball = Offset.zero, velocity = Offset.zero, target = Offset.zero;
   List<Rect> obstacles = [];
-  int score = 0, lives = 3;
-  bool running = false;
-  double elapsed = 0;
+  List<Offset> obstacleVelocities = [];
   List<double> obstacleDisabledUntil = [];
+  int score = 0, lives = 3;
+  int level = 1, levelCollected = 0, combo = 1;
+  bool running = false;
+  GameStatus status = GameStatus.ready;
+  double elapsed = 0, levelTimeRemaining = 30;
+  double? _lastTargetCollectionElapsed;
+  double _targetRadius = 12;
+
+  int get levelGoal => _levels[level - 1].targetCount;
   double get radius => 14;
-  double get targetRadius => 12;
+  double get targetRadius => _targetRadius;
+  int get movingObstacleCount =>
+      obstacleVelocities.where((velocity) => velocity != Offset.zero).length;
+
   void reset(Size s) {
     size = s;
     score = 0;
     lives = 3;
+    level = 1;
+    levelCollected = 0;
+    combo = 1;
+    _lastTargetCollectionElapsed = null;
     running = false;
+    status = GameStatus.ready;
     elapsed = 0;
     ball = Offset(s.width / 2, s.height / 2);
     velocity = Offset.zero;
-    obstacles = [
-      Rect.fromLTRB(
-          s.width * .12, s.height * .30, s.width * .45, s.height * .35),
-      Rect.fromLTRB(
-          s.width * .55, s.height * .60, s.width * .88, s.height * .65),
-      Rect.fromLTRB(
-          s.width * .20, s.height * .78, s.width * .60, s.height * .83),
-    ];
+    _loadLevel();
+  }
+
+  void start() {
+    if (status == GameStatus.victory || status == GameStatus.gameOver) return;
+    status = GameStatus.playing;
+    running = true;
+  }
+
+  void _loadLevel() {
+    final config = _levels[level - 1];
+    levelTimeRemaining = config.timeLimit;
+    _targetRadius = config.targetRadius;
+
+    obstacles = [];
+    obstacleVelocities = [];
+    obstacleDisabledUntil = [];
+
+    for (var i = 0; i < config.staticObstacleCount; i++) {
+      final layout = _staticObstacleLayout[i];
+      obstacles.add(Rect.fromLTRB(
+        layout.left * size.width,
+        layout.top * size.height,
+        layout.right * size.width,
+        layout.bottom * size.height,
+      ));
+      obstacleVelocities.add(Offset.zero);
+    }
+
+    for (var i = 0; i < config.movingObstacleCount; i++) {
+      final layout = _movingObstacleLayout[i];
+      final rect = Rect.fromLTWH(
+        layout.x * size.width,
+        layout.y * size.height,
+        layout.width * size.width,
+        layout.height * size.height,
+      );
+      obstacles.add(rect);
+      final speed = layout.horizontal
+          ? size.width * (.25 + .04 * (level - 1))
+          : size.height * (.20 + .03 * (level - 1));
+      obstacleVelocities.add(
+        layout.horizontal ? Offset(speed, 0) : Offset(0, speed),
+      );
+    }
+
     obstacleDisabledUntil = List<double>.filled(obstacles.length, 0);
+    ball = Offset(size.width / 2, size.height / 2);
+    velocity = Offset.zero;
     relocate();
   }
 
@@ -71,13 +157,78 @@ class GravityGame {
     target = const Offset(20, 20);
   }
 
+  void _moveObstacles(double dt) {
+    for (var i = 0; i < obstacles.length; i++) {
+      var rect = obstacles[i];
+      var obstacleVelocity = obstacleVelocities[i];
+      if (obstacleVelocity == Offset.zero) continue;
+
+      var left = rect.left + obstacleVelocity.dx * dt;
+      var top = rect.top + obstacleVelocity.dy * dt;
+      if (left < 0) {
+        left = 0;
+        obstacleVelocity =
+            Offset(obstacleVelocity.dx.abs(), obstacleVelocity.dy);
+      } else if (left + rect.width > size.width) {
+        left = size.width - rect.width;
+        obstacleVelocity =
+            Offset(-obstacleVelocity.dx.abs(), obstacleVelocity.dy);
+      }
+      if (top < 0) {
+        top = 0;
+        obstacleVelocity =
+            Offset(obstacleVelocity.dx, obstacleVelocity.dy.abs());
+      } else if (top + rect.height > size.height) {
+        top = size.height - rect.height;
+        obstacleVelocity =
+            Offset(obstacleVelocity.dx, -obstacleVelocity.dy.abs());
+      }
+
+      obstacles[i] = Rect.fromLTWH(left, top, rect.width, rect.height);
+      obstacleVelocities[i] = obstacleVelocity;
+    }
+  }
+
+  void _advanceLevel() {
+    score += levelTimeRemaining.floor() * timeBonusPerSecond;
+    if (level == maxLevel) {
+      status = GameStatus.victory;
+      running = false;
+      return;
+    }
+
+    level++;
+    levelCollected = 0;
+    combo = 1;
+    _lastTargetCollectionElapsed = null;
+    _loadLevel();
+  }
+
   /// Devuelve 1 al recoger un objetivo, -1 al chocar, 0 en otro caso.
   int step(Offset tilt, double dt) {
-    if (!running || lives <= 0 || size.width < 40 || size.height < 40) return 0;
+    if (!running ||
+        status == GameStatus.victory ||
+        status == GameStatus.gameOver ||
+        lives <= 0 ||
+        size.width < 40 ||
+        size.height < 40 ||
+        dt <= 0) {
+      return 0;
+    }
+
+    status = GameStatus.playing;
     elapsed += dt;
+    levelTimeRemaining = max(0, levelTimeRemaining - dt);
+    if (levelTimeRemaining <= 0) {
+      status = GameStatus.gameOver;
+      running = false;
+      return 0;
+    }
+
+    _moveObstacles(dt);
     velocity = (velocity + tilt * (95 * dt)) * pow(.97, dt * 60).toDouble();
     if (velocity.distance > 450) velocity = velocity / velocity.distance * 450;
-    var p = ball + velocity * dt;
+    final p = ball + velocity * dt;
     if (p.dx < radius || p.dx > size.width - radius) {
       velocity = Offset(-velocity.dx * .65, velocity.dy);
     }
@@ -86,19 +237,67 @@ class GravityGame {
     }
     ball = Offset(p.dx.clamp(radius, size.width - radius).toDouble(),
         p.dy.clamp(radius, size.height - radius).toDouble());
+
     if (obstacles.asMap().entries.any((entry) =>
         isObstacleActive(entry.key) && hits(ball, radius, entry.value))) {
       lives--;
+      combo = 1;
+      _lastTargetCollectionElapsed = null;
       ball = Offset(size.width / 2, size.height / 2);
       velocity = Offset.zero;
-      if (lives == 0) running = false;
+      if (lives == 0) {
+        status = GameStatus.gameOver;
+        running = false;
+      }
       return -1;
     }
+
     if ((ball - target).distance <= radius + targetRadius) {
-      score += 10;
-      relocate();
+      if (_lastTargetCollectionElapsed != null &&
+          elapsed - _lastTargetCollectionElapsed! < 3) {
+        combo = min(maxCombo, combo + 1);
+      } else {
+        combo = 1;
+      }
+      score += 10 * combo;
+      levelCollected++;
+      _lastTargetCollectionElapsed = elapsed;
+      if (levelCollected >= levelGoal) {
+        _advanceLevel();
+      } else {
+        relocate();
+      }
       return 1;
     }
     return 0;
   }
+}
+
+class _LevelConfig {
+  final int targetCount;
+  final double timeLimit;
+  final int staticObstacleCount;
+  final int movingObstacleCount;
+  final double targetRadius;
+
+  const _LevelConfig(
+    this.targetCount,
+    this.timeLimit,
+    this.staticObstacleCount,
+    this.movingObstacleCount,
+    this.targetRadius,
+  );
+}
+
+class _MovingObstacleLayout {
+  final double x, y, width, height;
+  final bool horizontal;
+
+  const _MovingObstacleLayout(
+    this.x,
+    this.y,
+    this.width,
+    this.height,
+    this.horizontal,
+  );
 }
